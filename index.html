@@ -48,6 +48,11 @@ li.p{display:flex;gap:12px;align-items:center;padding:14px 0;border-bottom:1px s
 <body>
 <header><div><h1>Wie is bereikbaar</h1><p id="sum">Status laden…</p></div></header>
 <main>
+<section class="me" id="setup" hidden style="margin-bottom:16px">
+  <h2 style="margin-top:0">Groep koppelen</h2>
+  <label for="glink">Groepslink of code</label><input id="glink" placeholder="https://...?g=babbel-..." autocomplete="off">
+  <div class="row"><button class="save" id="gok">Koppelen</button><span class="msg" id="gmsg"></span></div>
+</section>
 <section class="me">
   <h2 style="margin-top:0">Mijn status</h2>
   <div class="opts" id="opts"></div>
@@ -78,7 +83,7 @@ const firebaseConfig = {
 const S=[
  {k:"bel",t:"Onderweg, zin om te bellen",c:"var(--go)",r:0},
  {k:"vrij",t:"Beschikbaar voor een babbel",c:"#2b8cff",r:1},
- {k:"kort",t:"Even kort, enkel dringend",c:"var(--amb)",r:2},
+ {k:"kort",t:"Wie kan even sparren?",c:"var(--amb)",r:2},
  {k:"bezet",t:"Bezig, niet storen",c:"var(--red)",r:3},
  {k:"off",t:"Niet beschikbaar",c:"var(--off)",r:4}];
 const byK=Object.fromEntries(S.map(s=>[s.k,s]));
@@ -97,7 +102,7 @@ function render(){
  const now=Date.now();
  const L=rows.map(d=>{const live=d.until>now;return{...d,s:live?(byK[d.status]||byK.off):byK.off,live}})
   .sort((a,b)=>a.s.r-b.s.r||(b.at||0)-(a.at||0));
- const n=L.filter(p=>p.live&&p.s.r<2&&p.id!==myId).length;
+ const n=L.filter(p=>p.live&&p.s.r<3&&p.id!==myId).length;
  $("sum").textContent=n?`${n} ${n>1?"collega's zijn":"collega is"} nu bereikbaar voor een babbel`:"Nu is niemand bereikbaar voor een babbel";
  if(!L.length){$("list").innerHTML='<li class="empty">Nog niemand heeft een status gedeeld.</li>';return}
  $("list").innerHTML=L.map(p=>{
@@ -109,6 +114,8 @@ function render(){
 setInterval(render,30000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)render()});
 try{const m=JSON.parse(store.get("wib")||"{}");$("nm").value=m.name||"";$("tel").value=m.tel||""}catch(e){}
+const keep=()=>store.set("wib",JSON.stringify({name:$("nm").value.trim(),tel:$("tel").value.trim()}));
+$("nm").addEventListener("input",keep);$("tel").addEventListener("input",keep);
 $("save").addEventListener("click",async()=>{
  if(!dbRef){$("msg").textContent="Nog niet verbonden.";return}
  const name=$("nm").value.trim().slice(0,40);
@@ -120,7 +127,9 @@ $("save").addEventListener("click",async()=>{
  catch(e){$("msg").textContent="Opslaan lukte niet. Check je verbinding."}
  $("save").disabled=false;
 });
-if(!group){$("sum").textContent="Open deze pagina via de groepslink die je kreeg (met ?g=... op het einde).";$("save").disabled=true}
+if(!group){$("sum").textContent="Nog één stap: plak hieronder de groepslink die je kreeg.";$("setup").hidden=false;$("save").disabled=true;
+ $("gok").addEventListener("click",()=>{const v=$("glink").value.trim();const m=v.match(/[?&]g=([\w-]+)/);const g=(m?m[1]:v).replace(/[^\w-]/g,"").slice(0,40);
+  if(!g){$("gmsg").textContent="Dat lijkt geen geldige link.";return}store.set("wib-g",g);location.replace(location.pathname+"?g="+encodeURIComponent(g))})}
 else if(firebaseConfig.apiKey==="VUL_IN"){$("sum").textContent="De app is nog niet gekoppeld aan een database."}
 else{
  const t=setTimeout(()=>{if(!rows.length)$("sum").textContent="Verbinden duurt lang… check je mobiele data."},10000);
