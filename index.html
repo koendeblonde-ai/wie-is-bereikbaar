@@ -42,6 +42,10 @@ li.p{display:flex;gap:12px;align-items:center;padding:14px 0;border-bottom:1px s
 .call{flex:none;background:var(--go);color:#fff;text-decoration:none;border-radius:10px;padding:10px 14px;font-weight:600;min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.15}
 .call small{font-weight:400;font-size:12px;opacity:.9}
 .empty{color:var(--mut);padding:14px 0}
+.prof{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;font-size:15px}
+.prof b{font-weight:600}
+.link{background:none;border:0;color:var(--cob);font:500 14px Inter,sans-serif;text-decoration:underline;cursor:pointer;padding:6px 2px;min-height:36px}
+.cur{margin-top:12px;font-size:15px}
 .note{margin-top:30px;font-size:13px;color:var(--mut)}
 </style>
 </head>
@@ -53,22 +57,29 @@ li.p{display:flex;gap:12px;align-items:center;padding:14px 0;border-bottom:1px s
   <label for="glink">Groepslink of code</label><input id="glink" placeholder="https://...?g=babbel-..." autocomplete="off">
   <div class="row"><button class="save" id="gok">Koppelen</button><span class="msg" id="gmsg"></span></div>
 </section>
-<section class="me">
-  <h2 style="margin-top:0">Mijn status</h2>
-  <div class="opts" id="opts"></div>
-  <div class="two">
-    <div><label for="note">Korte notitie (optioneel)</label><input id="note" maxlength="80" placeholder="bv. rit naar Gent, tot 9u"></div>
-    <div><label for="dur">Geldig voor</label><select id="dur"><option value="30">30 minuten</option><option value="60" selected>1 uur</option><option value="120">2 uur</option><option value="480">Rest van de dag</option></select></div>
-  </div>
+<section class="me" id="profbox" hidden>
+  <h2 style="margin-top:0">Wie ben jij?</h2>
+  <p class="msg" style="margin:0">Eén keer invullen, dit wordt bewaard op dit toestel.</p>
   <div class="two">
     <div><label for="nm">Mijn naam</label><input id="nm" maxlength="40" autocomplete="name"></div>
     <div><label for="tel">Mijn gsm-nummer (voor de belknop)</label><input id="tel" type="tel" maxlength="20" autocomplete="tel" placeholder="+32 4.."></div>
   </div>
+  <div class="row"><button class="save" id="psave">Bewaren</button><span class="msg" id="pmsg"></span></div>
+</section>
+<section class="me" id="statbox" hidden>
+  <div class="prof"><span><b id="pname"></b> · <span id="ptel"></span></span><button class="link" id="pedit">Wijzig</button></div>
+  <h2 style="margin-top:0">Mijn status</h2>
+  <div class="opts" id="opts"></div>
+  <div class="two">
+    <div><label for="note">Korte notitie (optioneel)</label><input id="note" maxlength="80" placeholder="bv. rit naar Gent"></div>
+    <div id="durbox"><label for="dur">Hoe lang?</label><select id="dur"><option value="15">15 minuten</option><option value="30">30 minuten</option><option value="60" selected>1 uur</option><option value="120">2 uur</option><option value="240">4 uur</option><option value="eod">Rest van de dag</option></select></div>
+  </div>
   <div class="row"><button class="save" id="save">Status delen</button><span class="msg" id="msg"></span></div>
+  <div class="cur" id="cur"></div>
 </section>
 <h2>Collega's</h2>
 <ul id="list"><li class="empty">Nog niemand heeft een status gedeeld.</li></ul>
-<p class="note">Een status verloopt vanzelf na de gekozen tijd, dan sta je terug op "Niet beschikbaar". Iedereen die deze pagina kan openen ziet je naam, status en nummer.</p>
+<p class="note">Een status verloopt vanzelf na de gekozen tijd, dan sta je terug op "Ergens onderweg". Iedereen die deze pagina kan openen ziet je naam, status en nummer.</p>
 </main>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/13.3.0/firebase-app.js";
@@ -80,12 +91,12 @@ const firebaseConfig = {
   projectId: "wie-is-bereikbaar",
   appId: "1:185629525376:web:1bab5e42b99c50c5c9ad65"
 };
+const DEF="weg";
 const S=[
  {k:"bel",t:"Onderweg, zin om te bellen",c:"var(--go)",r:0},
  {k:"vrij",t:"Beschikbaar voor een babbel",c:"#2b8cff",r:1},
  {k:"kort",t:"Wie kan even sparren?",c:"var(--amb)",r:2},
- {k:"bezet",t:"Bezig, niet storen",c:"var(--red)",r:3},
- {k:"off",t:"Niet beschikbaar",c:"var(--off)",r:4}];
+ {k:DEF,t:"Ergens onderweg",c:"var(--off)",r:4}];
 const byK=Object.fromEntries(S.map(s=>[s.k,s]));
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -93,37 +104,60 @@ const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},se
 const group=((new URLSearchParams(location.search).get("g"))||store.get("wib-g")||"").replace(/[^\w-]/g,"").slice(0,40);
 if(group)store.set("wib-g",group);
 let myId=store.get("wib-id");if(!myId){myId=Math.random().toString(36).slice(2,12);store.set("wib-id",myId)}
-let pick="bel",rows=[],dbRef=null;
+let pick=DEF,synced=false,wasLive=false,rows=[],dbRef=null;
 $("opts").innerHTML=S.map(s=>`<button class="opt" data-k="${s.k}" aria-pressed="${s.k===pick}" style="--c:${s.c}"><span class="dot"></span>${s.t}</button>`).join("");
-$("opts").addEventListener("click",e=>{const b=e.target.closest(".opt");if(!b)return;pick=b.dataset.k;for(const x of $("opts").children)x.setAttribute("aria-pressed",x.dataset.k===pick)});
+const setPick=k=>{pick=k;for(const x of $("opts").children)x.setAttribute("aria-pressed",x.dataset.k===pick);$("durbox").hidden=pick===DEF};
+setPick(DEF);
+$("opts").addEventListener("click",e=>{const b=e.target.closest(".opt");if(b)setPick(b.dataset.k)});
 const ago=ms=>{const m=Math.round(ms/60000);return m<1?"net":m<60?m+" min geleden":m<1440?Math.round(m/60)+" u geleden":Math.round(m/1440)+" d geleden"};
 const left=ms=>{const m=Math.round(ms/60000);return m<60?"nog "+m+" min":"nog "+Math.round(m/6)/10+" u"};
 function render(){
  const now=Date.now();
- const L=rows.map(d=>{const live=d.until>now;return{...d,s:live?(byK[d.status]||byK.off):byK.off,live}})
+ const L=rows.map(d=>{const live=d.until>now&&d.status!==DEF&&!!byK[d.status];return{...d,s:live?byK[d.status]:byK[DEF],live,showNote:live||d.status===DEF}})
   .sort((a,b)=>a.s.r-b.s.r||(b.at||0)-(a.at||0));
  const n=L.filter(p=>p.live&&p.s.r<3&&p.id!==myId).length;
  $("sum").textContent=n?`${n} ${n>1?"collega's zijn":"collega is"} nu bereikbaar voor een babbel`:"Nu is niemand bereikbaar voor een babbel";
  if(!L.length){$("list").innerHTML='<li class="empty">Nog niemand heeft een status gedeeld.</li>';return}
+ const me=L.find(p=>p.id===myId);
+ if(wasLive&&me&&!me.live)setPick(DEF);wasLive=!!(me&&me.live);
+ if(!synced&&rows.length){synced=true;if(me){setPick(me.s.k);if(me.showNote&&me.note)$("note").value=me.note}}
+ $("cur").innerHTML=me&&me.live?`Je staat nu op <b>${me.s.t}</b>, ${left(me.until-now)}. Daarna ga je vanzelf terug naar Ergens onderweg.`:"";
  $("list").innerHTML=L.map(p=>{
   const nm=p.name||"Collega";const tel=String(p.tel||"").replace(/[^\d+]/g,"");
   const ini=nm.split(/\s+/).map(w=>w[0]).join("").slice(0,2).toUpperCase();
   const call=p.live&&p.s.r<3&&tel&&p.id!==myId?`<a class="call" href="tel:${esc(tel)}">Bel<small>${esc(p.tel)}</small></a>`:"";
-  return `<li class="p"><span class="big" style="--c:${p.s.c}">${esc(ini)}</span><div class="who"><div class="nm">${esc(nm)}${p.id===myId?" (jij)":""}</div><div class="st">${p.s.t}${p.live&&p.note?" · "+esc(p.note):""}</div><div class="sub">${p.live?"gezet "+ago(now-p.at)+", "+left(p.until-now):"laatst actief "+ago(now-(p.at||now))}</div></div>${call}</li>`}).join("");
+  return `<li class="p"><span class="big" style="--c:${p.s.c}">${esc(ini)}</span><div class="who"><div class="nm">${esc(nm)}${p.id===myId?" (jij)":""}</div><div class="st">${p.s.t}${p.showNote&&p.note?" · "+esc(p.note):""}</div><div class="sub">${p.live?"gezet "+ago(now-p.at)+", "+left(p.until-now):"laatst actief "+ago(now-(p.at||now))}</div></div>${call}</li>`}).join("");
 }
 setInterval(render,30000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)render()});
-try{const m=JSON.parse(store.get("wib")||"{}");$("nm").value=m.name||"";$("tel").value=m.tel||""}catch(e){}
-const keep=()=>store.set("wib",JSON.stringify({name:$("nm").value.trim(),tel:$("tel").value.trim()}));
-$("nm").addEventListener("input",keep);$("tel").addEventListener("input",keep);
+let prof={};try{prof=JSON.parse(store.get("wib")||"{}")}catch(e){}
+function showProf(edit){
+ const has=!!(prof.name&&String(prof.name).trim());
+ $("profbox").hidden=has&&!edit;$("statbox").hidden=!has||edit;
+ $("nm").value=prof.name||"";$("tel").value=prof.tel||"";
+ $("pname").textContent=prof.name||"";$("ptel").textContent=prof.tel||"geen nummer";
+}
+showProf(false);
+$("pedit").addEventListener("click",()=>{showProf(true);$("nm").focus()});
+async function push(status,note,until){
+ if(!dbRef)throw new Error("offline");
+ const now=Date.now();
+ await set(ref(dbRef.db,`groups/${group}/people/${myId}`),{status,note,name:prof.name,tel:prof.tel||"",at:now,until});
+}
+$("psave").addEventListener("click",async()=>{
+ const name=$("nm").value.trim().slice(0,40);
+ if(!name){$("pmsg").textContent="Vul je naam in.";$("nm").focus();return}
+ prof={name,tel:$("tel").value.trim().slice(0,20)};store.set("wib",JSON.stringify(prof));$("pmsg").textContent="";
+ showProf(false);
+ const mine=rows.find(r=>r.id===myId);
+ try{if(mine)await push(mine.status||DEF,mine.note||"",mine.until||Date.now());else await push(DEF,"",Date.now())}catch(e){}
+});
 $("save").addEventListener("click",async()=>{
  if(!dbRef){$("msg").textContent="Nog niet verbonden.";return}
- const name=$("nm").value.trim().slice(0,40);
- if(!name){$("msg").textContent="Vul eerst je naam in.";$("nm").focus();return}
- const min=+$("dur").value,now=Date.now();
- const doc={status:pick,note:$("note").value.trim().slice(0,80),name,tel:$("tel").value.trim().slice(0,20),at:now,until:now+min*60000};
+ const now=Date.now();let until=now;
+ if(pick!==DEF){const v=$("dur").value;if(v==="eod"){const d=new Date();d.setHours(23,59,0,0);until=d.getTime()}else until=now+(+v)*60000}
  $("save").disabled=true;$("msg").textContent="Opslaan…";
- try{await set(ref(dbRef.db,`groups/${group}/people/${myId}`),doc);$("msg").textContent="Gedeeld.";store.set("wib",JSON.stringify({name:doc.name,tel:doc.tel}))}
+ try{await push(pick,$("note").value.trim().slice(0,80),until);$("msg").textContent="Gedeeld."}
  catch(e){$("msg").textContent="Opslaan lukte niet. Check je verbinding."}
  $("save").disabled=false;
 });
