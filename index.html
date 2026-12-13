@@ -27,6 +27,7 @@ h2{font:600 20px/1.2 "Space Grotesk",sans-serif;margin:28px 0 10px}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
 label{font-size:14px;color:var(--mut);display:block;margin:12px 0 4px}
 input,select{font:16px Inter,sans-serif;padding:10px 12px;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);width:100%}
+select:disabled{opacity:.5}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 @media(max-width:480px){.two{grid-template-columns:minmax(0,1fr)}}
 button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--cob);outline-offset:2px}
@@ -67,12 +68,12 @@ li.p{display:flex;gap:12px;align-items:center;padding:14px 0;border-bottom:1px s
   <div class="row"><button class="save" id="psave">Bewaren</button><span class="msg" id="pmsg"></span></div>
 </section>
 <section class="me" id="statbox" hidden>
-  <div class="prof"><span><b id="pname"></b> · <span id="ptel"></span></span><button class="link" id="pedit">Wijzig</button></div>
+  <div class="prof"><span><b id="pname"></b> · <span id="ptel"></span></span><button class="link" id="pedit">Wijzig</button><button class="link" id="pdel">Verwijder mij</button></div>
   <h2 style="margin-top:0">Mijn status</h2>
   <div class="opts" id="opts"></div>
   <div class="two">
     <div><label for="note">Korte notitie (optioneel)</label><input id="note" maxlength="80" placeholder="bv. rit naar Gent"></div>
-    <div id="durbox"><label for="dur">Hoe lang?</label><select id="dur"><option value="15">15 minuten</option><option value="30">30 minuten</option><option value="60" selected>1 uur</option><option value="120">2 uur</option><option value="240">4 uur</option><option value="eod">Rest van de dag</option></select></div>
+    <div id="durbox"><label for="dur">Hoe lang? <span id="durhint"></span></label><select id="dur"><option value="15">15 minuten</option><option value="30">30 minuten</option><option value="60" selected>1 uur</option><option value="120">2 uur</option><option value="240">4 uur</option><option value="eod">Rest van de dag</option></select></div>
   </div>
   <div class="row"><button class="save" id="save">Status delen</button><span class="msg" id="msg"></span></div>
   <div class="cur" id="cur"></div>
@@ -83,7 +84,7 @@ li.p{display:flex;gap:12px;align-items:center;padding:14px 0;border-bottom:1px s
 </main>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/13.3.0/firebase-app.js";
-import {getDatabase,ref,onValue,set} from "https://www.gstatic.com/firebasejs/13.3.0/firebase-database.js";
+import {getDatabase,ref,onValue,set,remove} from "https://www.gstatic.com/firebasejs/13.3.0/firebase-database.js";
 const firebaseConfig = {
   apiKey: "AIzaSyAMpbEqTEco984KxgRiUu82hqlZevRN2tQ",
   authDomain: "wie-is-bereikbaar.firebaseapp.com",
@@ -106,7 +107,7 @@ if(group)store.set("wib-g",group);
 let myId=store.get("wib-id");if(!myId){myId=Math.random().toString(36).slice(2,12);store.set("wib-id",myId)}
 let pick=DEF,synced=false,wasLive=false,rows=[],dbRef=null;
 $("opts").innerHTML=S.map(s=>`<button class="opt" data-k="${s.k}" aria-pressed="${s.k===pick}" style="--c:${s.c}"><span class="dot"></span>${s.t}</button>`).join("");
-const setPick=k=>{pick=k;for(const x of $("opts").children)x.setAttribute("aria-pressed",x.dataset.k===pick);$("durbox").hidden=pick===DEF};
+const setPick=k=>{pick=k;for(const x of $("opts").children)x.setAttribute("aria-pressed",x.dataset.k===pick);$("dur").disabled=pick===DEF;$("durhint").textContent=pick===DEF?"(kies eerst een gekleurde status)":""};
 setPick(DEF);
 $("opts").addEventListener("click",e=>{const b=e.target.closest(".opt");if(b)setPick(b.dataset.k)});
 const ago=ms=>{const m=Math.round(ms/60000);return m<1?"net":m<60?m+" min geleden":m<1440?Math.round(m/60)+" u geleden":Math.round(m/1440)+" d geleden"};
@@ -122,7 +123,9 @@ function render(){
  if(wasLive&&me&&!me.live)setPick(DEF);wasLive=!!(me&&me.live);
  if(!synced&&rows.length){synced=true;if(me){setPick(me.s.k);if(me.showNote&&me.note)$("note").value=me.note}}
  $("cur").innerHTML=me&&me.live?`Je staat nu op <b>${me.s.t}</b>, ${left(me.until-now)}. Daarna ga je vanzelf terug naar Ergens onderweg.`:"";
- $("list").innerHTML=L.map(p=>{
+ const O=L.filter(p=>p.id!==myId);
+ if(!O.length){$("list").innerHTML='<li class="empty">Nog geen collega\'s met een status.</li>';return}
+ $("list").innerHTML=O.map(p=>{
   const nm=p.name||"Collega";const tel=String(p.tel||"").replace(/[^\d+]/g,"");
   const ini=nm.split(/\s+/).map(w=>w[0]).join("").slice(0,2).toUpperCase();
   const call=p.live&&p.s.r<3&&tel&&p.id!==myId?`<a class="call" href="tel:${esc(tel)}">Bel<small>${esc(p.tel)}</small></a>`:"";
@@ -139,6 +142,12 @@ function showProf(edit){
 }
 showProf(false);
 $("pedit").addEventListener("click",()=>{showProf(true);$("nm").focus()});
+$("pdel").addEventListener("click",async()=>{
+ if(!confirm("Wil je jezelf uit de app verwijderen? Je naam, nummer en status verdwijnen voor iedereen."))return;
+ try{if(dbRef)await remove(ref(dbRef.db,`groups/${group}/people/${myId}`))}catch(e){$("msg").textContent="Verwijderen lukte niet. Check je verbinding.";return}
+ try{localStorage.removeItem("wib")}catch(e){}
+ prof={};synced=false;wasLive=false;setPick(DEF);$("note").value="";$("msg").textContent="";showProf(false);$("pmsg").textContent="Je bent verwijderd.";
+});
 async function push(status,note,until){
  if(!dbRef)throw new Error("offline");
  const now=Date.now();
